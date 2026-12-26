@@ -1,9 +1,9 @@
-# One-click deploy on Render: web service + Postgres + Redis (Key Value).
+# Render Blueprint: web service + Postgres + Redis (Key Value), all on free plans.
 services:
   - type: web
     name: tomato-dispatch
     runtime: docker
-    plan: starter
+    plan: free
     healthCheckPath: /health
     envVars:
       - key: DATABASE_URL
@@ -16,15 +16,17 @@ services:
         value: whsec_aiopen_r2_test
       - key: EVAL_ENABLED
         value: "true"
+      - key: PG_POOL_MAX
+        value: "10"
       - key: ANTHROPIC_API_KEY
         sync: false
       - key: ADMIN_PASSWORD
         sync: false
   - type: keyvalue
     name: tomato-redis
-    plan: starter
+    plan: free
     maxmemoryPolicy: noeviction
     ipAllowList: []
 databases:
   - name: tomato-db
-    plan: basic-256mb
+    plan: free

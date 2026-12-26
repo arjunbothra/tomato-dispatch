@@ -146,9 +146,9 @@ Pings never touch Postgres. Each one is a single Redis `MULTI`: `GEOADD` (neares
 
 ## Deploying
 
-`render.yaml` sets up the web service, Postgres and Redis on Render. In the Render dashboard, choose New → Blueprint and point it at this repo. It sets `EVAL_ENABLED=true`, `PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test` and a random `JWT_SECRET`. Add `ANTHROPIC_API_KEY` yourself if you want Claude answering support questions.
+`render.yaml` sets up the web service, Postgres and Redis on Render's free plans. In the Render dashboard choose New → Blueprint and pick this repo. It sets `EVAL_ENABLED=true`, `PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test` and a random `JWT_SECRET`. `ANTHROPIC_API_KEY` is optional; without it support answers come from the rules-based fallback.
 
-Use a paid instance for the web service. Free instances go to sleep after inactivity and take close to a minute to wake up, which makes test requests time out.
+Free web services sleep after about 15 minutes without traffic. To keep it awake, add a repository variable `RENDER_URL` (Settings → Secrets and variables → Actions → Variables) with the service URL; the `keep-awake` workflow then pings `/health` every 10 minutes.
 
 Any other host works too: build the `Dockerfile` and set the env vars below.
 
