@@ -107,7 +107,19 @@ export async function buildApp(opts: { logger?: boolean } = {}): Promise<Fastify
     await redis.ping();
     return { ok: true };
   });
-  app.get('/', { schema: { hide: true } }, async () => ({ name: 'tomato-dispatch', docs: '/docs', health: '/health' }));
+  app.get('/', { schema: { hide: true } }, async (req, reply) => {
+    if (!req.headers.accept?.includes('text/html')) return { name: 'tomato-dispatch', docs: '/docs', health: '/health' };
+    reply.type('text/html').send(`<!doctype html><meta charset="utf-8"><title>Tomato Dispatch</title>
+<style>body{font:16px system-ui;max-width:560px;margin:60px auto;padding:0 20px;color:#222}a{color:#c0392b}li{margin:8px 0}</style>
+<h1>Tomato Dispatch</h1>
+<p>Food delivery backend: orders, payments, rider dispatch, live tracking and support.</p>
+<ul>
+<li><a href="/app">/app</a>: customer, restaurant and rider screens</li>
+<li><a href="/demo">/demo</a>: live map of riders and orders</li>
+<li><a href="/docs">/docs</a>: API reference</li>
+<li><a href="/health">/health</a></li>
+</ul>`);
+  });
 
   await app.register(authRoutes);
   await app.register(orderRoutes);

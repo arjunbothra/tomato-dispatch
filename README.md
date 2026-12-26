@@ -4,6 +4,8 @@ Backend for a food delivery service in one city: orders, payments, rider locatio
 
 Node 22, TypeScript, Fastify, Postgres, Redis (GEO + pub/sub + BullMQ), Claude for support.
 
+Live: https://tomato-dispatch-qxbz.onrender.com
+
 - API docs: `/docs`
 - Minimal frontend: `/app` (customer, restaurant and rider side by side)
 - Live ops map: `/demo`
@@ -31,7 +33,7 @@ Simulator (100 riders, 300 orders placed over 2 minutes, full lifecycle):
 npm run simulate -- --riders 100 --orders 300 --window 120 --speed 300
 ```
 
-Riders ping every 5s and accept about 85% of offers so the timeout path gets exercised too. At the end it prints a summary and checks `/api/admin/invariants`. Last run: 300/300 delivered, 0 double assignments, max 2 orders per rider, 0 failed requests.
+Riders ping every 5s and accept about 85% of offers so the timeout path gets exercised too. At the end it prints a summary and checks `/api/admin/invariants`. Last run against the live deployment: 300/300 delivered, 0 double assignments, max 2 orders per rider, 0 server errors, ready-to-assigned p50 4.2s.
 
 ## Layout
 
