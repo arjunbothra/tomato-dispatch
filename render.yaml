@@ -1,0 +1,30 @@
+# One-click deploy on Render: web service + Postgres + Redis (Key Value).
+services:
+  - type: web
+    name: tomato-dispatch
+    runtime: docker
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase: { name: tomato-db, property: connectionString }
+      - key: REDIS_URL
+        fromService: { type: keyvalue, name: tomato-redis, property: connectionString }
+      - key: JWT_SECRET
+        generateValue: true
+      - key: PAYMENT_WEBHOOK_SECRET
+        value: whsec_aiopen_r2_test
+      - key: EVAL_ENABLED
+        value: "true"
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+  - type: keyvalue
+    name: tomato-redis
+    plan: starter
+    maxmemoryPolicy: noeviction
+    ipAllowList: []
+databases:
+  - name: tomato-db
+    plan: basic-256mb

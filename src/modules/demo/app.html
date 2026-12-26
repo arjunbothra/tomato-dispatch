@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tomato</title>
+<style>
+  body { font: 14px/1.45 system-ui, -apple-system, sans-serif; margin: 0; background: #f6f6f4; color: #1c1c1c; }
+  header { padding: 12px 20px; background: #fff; border-bottom: 1px solid #e3e3e0; display: flex; gap: 12px; align-items: center; }
+  header h1 { font-size: 16px; margin: 0 12px 0 0; }
+  main { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; padding: 16px; }
+  section { background: #fff; border: 1px solid #e3e3e0; border-radius: 8px; padding: 14px; min-width: 0; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  button { font: inherit; padding: 5px 10px; border: 1px solid #c9c9c4; background: #fff; border-radius: 6px; cursor: pointer; }
+  button.primary { background: #d6402a; border-color: #d6402a; color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  input { font: inherit; padding: 5px 8px; border: 1px solid #c9c9c4; border-radius: 6px; width: 100%; box-sizing: border-box; }
+  .card { border: 1px solid #ecece8; border-radius: 6px; padding: 8px; margin: 8px 0; }
+  .muted { color: #777; font-size: 12px; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
+  .status { font-weight: 600; }
+  .log { font: 12px ui-monospace, monospace; background: #fafaf8; border: 1px solid #ecece8; border-radius: 6px; padding: 6px; height: 140px; overflow: auto; white-space: pre-wrap; }
+  #err { color: #b3261e; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Tomato</h1>
+  <button id="setup" class="primary">New demo session</button>
+  <span class="muted" id="who">Creates 1 customer, 1 restaurant, 1 rider.</span>
+  <span id="err"></span>
+</header>
+<main>
+  <section>
+    <h2>Customer</h2>
+    <button id="order" class="primary" disabled>Order a biryani</button>
+    <div id="myOrder"></div>
+    <div class="row"><input id="q" placeholder="Ask support, e.g. where is my order?"><button id="ask" disabled>Ask</button></div>
+    <p id="answer"></p>
+    <div class="muted">Live tracking events</div>
+    <div class="log" id="track"></div>
+  </section>
+  <section>
+    <h2>Restaurant</h2>
+    <div id="restOrders" class="muted">No orders yet.</div>
+  </section>
+  <section>
+    <h2>Rider</h2>
+    <button id="online" disabled>Go online</button>
+    <span class="muted" id="riderPos"></span>
+    <div id="offers"></div>
+    <div id="jobs"></div>
+  </section>
+</main>
+<script>
+const NEAR = { lat: 12.9716, lng: 77.5946 };
+const WEBHOOK_SECRET = 'whsec_aiopen_r2_test'; // test secret from the brief
+let s = JSON.parse(localStorage.getItem('tomato') || 'null');
+let riderPos = JSON.parse(localStorage.getItem('tomatoRider') || 'null'), online = !!riderPos && localStorage.getItem('tomatoOnline') === '1', orderId = localStorage.getItem('tomatoOrder'), es = null;
+const $ = (id) => document.getElementById(id);
+const save = () => localStorage.setItem('tomato', JSON.stringify(s));
+
+async function api(method, path, token, body, headers = {}) {
+  const r = await fetch(path, { method, headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: 'Bearer ' + token } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => null);
+  if (!r.ok) { $('err').textContent = j?.error ? `${j.error.code}: ${j.error.message}` : 'HTTP ' + r.status; throw new Error(); }
+  $('err').textContent = '';
+  return j;
+}
+// only redraw when content changes, otherwise buttons get swapped mid-click
+function setHtml(el, html, wire) { if (el.dataset.html === html) return; el.dataset.html = html; el.innerHTML = html; wire && wire(); }
+const fmtEta = (eta) => eta ? `${Math.round(eta.seconds / 60)} min (${eta.stage.replaceAll('_', ' ')})` : '-';
+
+$('setup').onclick = async () => {
+  const a = await api('POST', '/api/eval/actors', null, { riders: 1, restaurants: 1, customers: 1, near: NEAR, rider_capacity: 2 });
+  s = { customer: a.customers[0], restaurant: a.restaurants[0], rider: a.riders[0] };
+  save(); orderId = null; riderPos = null; online = false;
+  for (const k of ['tomatoOrder', 'tomatoRider', 'tomatoOnline']) localStorage.removeItem(k);
+  if (es) es.close();
+  $('track').textContent = ''; $('answer').textContent = ''; $('myOrder').textContent = '';
+  init();
+};
+function init() {
+  if (!s) return;
+  for (const id of ['order', 'ask', 'online']) $(id).disabled = false;
+  $('who').textContent = `customer ${s.customer.id.slice(0, 8)} · restaurant ${s.restaurant.id.slice(0, 8)} · rider ${s.rider.id.slice(0, 8)}`;
+  $('online').textContent = online ? 'Go offline' : 'Go online';
+  if (orderId) track(orderId);
+}
+
+$('order').onclick = async () => {
+  const o = await api('POST', '/api/orders', s.customer.token, { restaurant_id: s.restaurant.id, items: [{ name: 'Biryani', quantity: 1, price: 250 }] }, { 'idempotency-key': crypto.randomUUID() });
+  orderId = o.id; localStorage.setItem('tomatoOrder', o.id);
+  $('track').textContent = '';
+  track(o.id);
+};
+async function pay() {
+  const o = await api('GET', '/api/orders/' + orderId, s.customer.token);
+  const raw = JSON.stringify({ id: 'evt_' + crypto.randomUUID(), type: 'payment.succeeded', data: { order_id: o.id, amount: o.total } });
+  const t = Math.floor(Date.now() / 1000);
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(WEBHOOK_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = [...new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${t}.${raw}`)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const r = await fetch('/api/payments/webhook', { method: 'POST', headers: { 'content-type': 'application/json', 'x-signature': `t=${t},v1=${sig}` }, body: raw });
+  if (!r.ok) $('err').textContent = 'payment failed ' + r.status;
+  refreshOrder();
+}
+async function refreshOrder() {
+  if (!orderId || !s) return;
+  const o = await api('GET', '/api/orders/' + orderId, s.customer.token);
+  setHtml($('myOrder'), `<div class="card"><div><span class="status">${o.status}</span> · ₹${o.total} · payment ${o.payment_status}</div>
+    <div class="muted">ETA ${fmtEta(o.eta)}${o.rider ? ` · rider at ${o.rider.lat.toFixed(4)}, ${o.rider.lng.toFixed(4)}` : ''}</div>
+    ${o.payment_status === 'PENDING' ? '<div class="row"><button id="pay" class="primary">Pay ₹' + o.total + '</button></div>' : ''}
+    ${o.status === 'PLACED' ? '<div class="row"><button id="cancel">Cancel</button></div>' : ''}</div>`, () => {
+    if ($('pay')) $('pay').onclick = pay;
+    if ($('cancel')) $('cancel').onclick = async () => { await api('POST', `/api/orders/${orderId}/status`, s.customer.token, { status: 'CANCELLED' }); refreshOrder(); };
+  });
+}
+function track(id) {
+  if (es) es.close();
+  es = new EventSource(`/api/orders/${id}/track?token=${s.customer.token}`);
+  const log = (line) => { $('track').textContent = line + '\n' + $('track').textContent; };
+  for (const ev of ['snapshot', 'status', 'rider_assigned', 'location', 'dispatch', 'eta', 'payment', 'end']) {
+    es.addEventListener(ev, (e) => {
+      const d = JSON.parse(e.data);
+      const time = new Date().toLocaleTimeString();
+      const detail = ev === 'location' ? `rider ${d.lat.toFixed(4)},${d.lng.toFixed(4)} · ETA ${fmtEta(d.eta)}`
+        : ev === 'status' ? `${d.previous} → ${d.status}`
+        : ev === 'dispatch' ? d.dispatch_status
+        : ev === 'eta' || ev === 'rider_assigned' ? `ETA ${fmtEta(d.eta)}`
+        : ev === 'snapshot' ? d.status : '';
+      log(`${time} ${ev} ${detail}`);
+      if (ev === 'end') es.close();
+      refreshOrder();
+    });
+  }
+  refreshOrder();
+}
+$('ask').onclick = async () => {
+  $('answer').textContent = 'Thinking…';
+  const r = await api('POST', '/api/support/ask', s.customer.token, { question: $('q').value || 'Where is my order?', order_id: orderId || undefined });
+  $('answer').textContent = r.answer;
+};
+
+async function refreshRestaurant() {
+  if (!s) return;
+  const { orders } = await api('GET', '/api/orders?limit=10', s.restaurant.token);
+  if (!orders.length) { setHtml($('restOrders'), 'No orders yet.'); return; }
+  setHtml($('restOrders'), orders.map((o) => `<div class="card"><span class="status">${o.status}</span> · ₹${o.total} · ${o.items.map((i) => i.name).join(', ')}
+    <div class="muted">payment ${o.payment_status}${o.rider_id ? ' · rider assigned' : ''}</div>
+    <div class="row">
+      ${o.status === 'PLACED' ? `<button data-id="${o.id}" data-to="ACCEPTED" ${o.payment_status !== 'PAID' ? 'disabled title="waiting for payment"' : ''}>Accept</button><button data-id="${o.id}" data-to="CANCELLED">Reject</button>` : ''}
+      ${o.status === 'ACCEPTED' ? `<button data-id="${o.id}" data-to="READY" class="primary">Food ready</button>` : ''}
+    </div></div>`).join(''), () => $('restOrders').querySelectorAll('button').forEach((b) => b.onclick = async () => {
+    await api('POST', `/api/orders/${b.dataset.id}/status`, s.restaurant.token, { status: b.dataset.to });
+    refreshRestaurant();
+  }));
+}
+
+$('online').onclick = () => {
+  online = !online;
+  $('online').textContent = online ? 'Go offline' : 'Go online';
+  if (online && !riderPos) riderPos = { lat: NEAR.lat + 0.012, lng: NEAR.lng - 0.008 };
+  localStorage.setItem('tomatoOnline', online ? '1' : '0');
+  if (online) ping();
+};
+let target = null;
+async function ping() {
+  if (!online || !s) return;
+  if (target) {
+    const dLat = target.lat - riderPos.lat, dLng = target.lng - riderPos.lng, d = Math.hypot(dLat, dLng);
+    const step = 0.0023;
+    riderPos = d <= step ? { ...target } : { lat: riderPos.lat + dLat / d * step, lng: riderPos.lng + dLng / d * step };
+  }
+  localStorage.setItem('tomatoRider', JSON.stringify(riderPos));
+  await api('POST', `/api/riders/${s.rider.id}/location`, s.rider.token, riderPos).catch(() => {});
+  $('riderPos').textContent = `at ${riderPos.lat.toFixed(4)}, ${riderPos.lng.toFixed(4)}${target ? ' · driving' : ''}`;
+}
+async function refreshRider() {
+  if (!s) return;
+  const { offers } = await api('GET', `/api/riders/${s.rider.id}/offers`, s.rider.token);
+  setHtml($('offers'), offers.map((f) => {
+    return `<div class="card"><b>New offer</b> · ${f.distance_km?.toFixed(2) ?? '?'} km away · ₹${f.total}
+      <div class="muted">expires in <span class="left" data-exp="${f.expires_at}"></span>s</div>
+      <div class="row"><button class="primary" data-a="accept" data-id="${f.offer_id}">Accept</button><button data-a="reject" data-id="${f.offer_id}">Decline</button></div></div>`;
+  }).join(''), () => $('offers').querySelectorAll('button').forEach((b) => b.onclick = async () => {
+    await api('POST', `/api/riders/${s.rider.id}/offers/${b.dataset.id}/${b.dataset.a}`, s.rider.token);
+    refreshRider();
+  }));
+  document.querySelectorAll('.left').forEach((e) => e.textContent = Math.max(0, Math.round((Date.parse(e.dataset.exp) - Date.now()) / 1000)));
+  const { orders } = await api('GET', '/api/orders?limit=5', s.rider.token);
+  const active = orders.filter((o) => o.status === 'READY' || o.status === 'PICKED_UP');
+  target = active[0] ? (active[0].status === 'READY' ? active[0].pickup : active[0].dropoff) : null;
+  setHtml($('jobs'), active.map((o) => {
+    const there = riderPos && Math.hypot(riderPos.lat - (o.status === 'READY' ? o.pickup : o.dropoff).lat, riderPos.lng - (o.status === 'READY' ? o.pickup : o.dropoff).lng) < 0.0005;
+    return `<div class="card"><span class="status">${o.status === 'READY' ? 'Go to restaurant' : 'Deliver to customer'}</span>
+      <div class="muted">ETA <span class="jobEta" data-id="${o.id}"></span>${there ? ' · arrived' : ''}</div>
+      <div class="row"><button class="primary" data-id="${o.id}" data-to="${o.status === 'READY' ? 'PICKED_UP' : 'DELIVERED'}" ${there ? '' : 'disabled title="drive there first"'}>${o.status === 'READY' ? 'Picked up' : 'Delivered'}</button></div></div>`;
+  }).join(''), () => $('jobs').querySelectorAll('button').forEach((b) => b.onclick = async () => {
+    await api('POST', `/api/orders/${b.dataset.id}/status`, s.rider.token, { status: b.dataset.to });
+    refreshRider();
+  }));
+  for (const o of active) { const e = document.querySelector(`.jobEta[data-id="${o.id}"]`); if (e) e.textContent = fmtEta(o.eta); }
+}
+
+setInterval(ping, 2000);
+setInterval(() => { refreshRestaurant().catch(() => {}); refreshRider().catch(() => {}); }, 1500);
+init();
+</script>
+</body>
+</html>

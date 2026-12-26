@@ -1,0 +1,39 @@
+{
+  "name": "tomato-dispatch",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Food delivery dispatch backend: orders, payments, rider locations, queue-driven dispatch, live tracking, AI support.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "EVAL_ENABLED=${EVAL_ENABLED:-true} LOG_LEVEL=${LOG_LEVEL:-info} tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json && cp src/modules/demo/*.html dist/src/modules/demo/",
+    "start": "node dist/src/index.js",
+    "test": "vitest run",
+    "simulate": "tsx scripts/simulate.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "@fastify/cors": "^11.4.3",
+    "@fastify/rate-limit": "^11.3.1",
+    "@fastify/swagger": "^9.10.0",
+    "@fastify/swagger-ui": "^6.1.5",
+    "@sinclair/typebox": "^0.34.52",
+    "bullmq": "^6.9.0",
+    "fastify": "^5.12.10",
+    "ioredis": "^6.2.0",
+    "jsonwebtoken": "^9.0.3",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tomato Dispatch: live</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#262b36; --text:#e6e8ee; --muted:#8a93a6;
+          --idle:#4ade80; --busy:#fbbf24; --full:#f87171; --ready:#60a5fa; --picked:#c084fc; --prep:#64748b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.4 ui-sans-serif,system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text);
+         display:grid; grid-template-columns: 1fr 300px; height:100vh; }
+  canvas { width:100%; height:100%; display:block; }
+  aside { background:var(--panel); border-left:1px solid var(--line); padding:18px; overflow:auto; }
+  h1 { font-size:16px; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:12px; margin-bottom:16px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:16px; }
+  .stat { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:10px; }
+  .stat b { display:block; font-size:22px; font-variant-numeric: tabular-nums; }
+  .stat span { color:var(--muted); font-size:12px; }
+  .ok b { color:var(--idle); } .bad b { color:var(--full); }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:18px 0 8px; }
+  .legend div { display:flex; align-items:center; gap:8px; margin:4px 0; color:var(--muted); }
+  .dot { width:10px; height:10px; border-radius:50%; display:inline-block; }
+  .sq { width:10px; height:10px; display:inline-block; }
+  #log { font: 12px ui-monospace, monospace; color:var(--muted); white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<canvas id="map"></canvas>
+<aside>
+  <h1>Tomato Dispatch: live</h1>
+  <div class="sub" id="sub">connecting…</div>
+  <div class="grid">
+    <div class="stat"><b id="riders">–</b><span>riders online</span></div>
+    <div class="stat"><b id="active">–</b><span>active orders</span></div>
+    <div class="stat"><b id="searching">–</b><span>waiting for rider</span></div>
+    <div class="stat"><b id="delivered">–</b><span>delivered (30 min)</span></div>
+    <div class="stat"><b id="expired">–</b><span>offers timed out</span></div>
+    <div class="stat"><b id="surge">–</b><span>surge multiplier</span></div>
+  </div>
+  <div class="grid">
+    <div class="stat" id="invBox"><b id="inv">–</b><span>double assignments</span></div>
+    <div class="stat" id="capBox"><b id="cap">–</b><span>riders over capacity</span></div>
+  </div>
+  <h2>Legend</h2>
+  <div class="legend">
+    <div><span class="dot" style="background:var(--idle)"></span>rider, free</div>
+    <div><span class="dot" style="background:var(--busy)"></span>rider, 1 order</div>
+    <div><span class="dot" style="background:var(--full)"></span>rider, at capacity</div>
+    <div><span class="sq" style="background:var(--prep)"></span>order placed / preparing</div>
+    <div><span class="sq" style="background:var(--ready)"></span>order ready (pickup)</div>
+    <div><span class="sq" style="background:var(--picked)"></span>order picked up (drop-off)</div>
+  </div>
+  <h2>How to drive it</h2>
+  <div id="log">npm run simulate -- --riders 100 --orders 300 --window 120</div>
+</aside>
+<script>
+const cv = document.getElementById('map'), ctx = cv.getContext('2d');
+let token = null, data = null, inv = null, bounds = null;
+const $ = (id) => document.getElementById(id);
+
+async function getToken() {
+  const r = await fetch('/api/eval/admin', { method: 'POST' });
+  if (!r.ok) throw new Error('eval hooks disabled (set EVAL_ENABLED=true)');
+  token = (await r.json()).token;
+}
+async function get(path) {
+  const r = await fetch(path, { headers: { authorization: 'Bearer ' + token } });
+  if (!r.ok) throw new Error(path + ' ' + r.status);
+  return r.json();
+}
+function fit() {
+  const pts = [...data.riders.map(r => [r.lat, r.lng]), ...data.orders.flatMap(o => [[o.pickup_lat, o.pickup_lng], [o.dropoff_lat, o.dropoff_lng]])];
+  if (!pts.length) return;
+  let [a, b, c, d] = [Infinity, -Infinity, Infinity, -Infinity];
+  for (const [la, ln] of pts) { a = Math.min(a, la); b = Math.max(b, la); c = Math.min(c, ln); d = Math.max(d, ln); }
+  const pad = 0.004;
+  const nb = { minLat: a - pad, maxLat: b + pad, minLng: c - pad, maxLng: d + pad };
+  bounds = bounds ? { minLat: Math.min(bounds.minLat, nb.minLat), maxLat: Math.max(bounds.maxLat, nb.maxLat),
+                      minLng: Math.min(bounds.minLng, nb.minLng), maxLng: Math.max(bounds.maxLng, nb.maxLng) } : nb;
+}
+function draw() {
+  const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#0f1115'; ctx.fillRect(0, 0, W, H);
+  if (!data || !bounds) return;
+  const sx = (W - 40) / (bounds.maxLng - bounds.minLng), sy = (H - 40) / (bounds.maxLat - bounds.minLat), s = Math.min(sx, sy);
+  const X = (lng) => 20 + (lng - bounds.minLng) * s, Y = (lat) => H - 20 - (lat - bounds.minLat) * s;
+  ctx.strokeStyle = '#1b1f28'; ctx.lineWidth = 1;
+  for (let i = 0; i < W; i += 60) { ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, H); ctx.stroke(); }
+  for (let i = 0; i < H; i += 60) { ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(W, i); ctx.stroke(); }
+  const riderPos = new Map(data.riders.map(r => [r.id, r]));
+  for (const o of data.orders) {
+    const r = o.rider_id && riderPos.get(o.rider_id);
+    if (!r) continue;
+    const tgt = o.status === 'PICKED_UP' ? [o.dropoff_lat, o.dropoff_lng] : [o.pickup_lat, o.pickup_lng];
+    ctx.strokeStyle = o.status === 'PICKED_UP' ? 'rgba(192,132,252,.45)' : 'rgba(96,165,250,.45)';
+    ctx.beginPath(); ctx.moveTo(X(r.lng), Y(r.lat)); ctx.lineTo(X(tgt[1]), Y(tgt[0])); ctx.stroke();
+  }
+  for (const o of data.orders) {
+    const picked = o.status === 'PICKED_UP';
+    const [la, ln] = picked ? [o.dropoff_lat, o.dropoff_lng] : [o.pickup_lat, o.pickup_lng];
+    ctx.fillStyle = o.status === 'DELIVERED' ? '#4ade80' : picked ? '#c084fc' : o.status === 'READY' ? '#60a5fa' : '#64748b';
+    const sz = o.status === 'READY' && !o.rider_id ? 7 : 5;
+    ctx.fillRect(X(ln) - sz / 2, Y(la) - sz / 2, sz, sz);
+  }
+  for (const r of data.riders) {
+    ctx.fillStyle = r.load >= r.capacity ? '#f87171' : r.load > 0 ? '#fbbf24' : '#4ade80';
+    ctx.beginPath(); ctx.arc(X(r.lng), Y(r.lat), 4, 0, Math.PI * 2); ctx.fill();
+  }
+}
+async function tick() {
+  try {
+    if (!token) await getToken();
+    data = await get('/api/admin/map');
+    fit();
+    const c = data.counts;
+    $('riders').textContent = data.riders.length;
+    $('active').textContent = data.orders.filter(o => o.status !== 'DELIVERED').length;
+    $('searching').textContent = data.orders.filter(o => o.status === 'READY' && !o.rider_id).length;
+    $('delivered').textContent = c.DELIVERED ?? 0;
+    $('expired').textContent = data.offers.EXPIRED ?? 0;
+    $('surge').textContent = '×' + Number(data.surge.multiplier ?? 1).toFixed(2);
+    $('sub').textContent = 'updated ' + new Date().toLocaleTimeString();
+    draw();
+  } catch (e) { $('sub').textContent = e.message; }
+}
+async function checkInvariants() {
+  try {
+    if (!token) return;
+    inv = await get('/api/admin/invariants');
+    $('inv').textContent = inv.orders_with_multiple_accepted_offers.length;
+    $('cap').textContent = inv.riders_over_capacity.length;
+    $('invBox').className = 'stat ' + (inv.orders_with_multiple_accepted_offers.length ? 'bad' : 'ok');
+    $('capBox').className = 'stat ' + (inv.riders_over_capacity.length ? 'bad' : 'ok');
+  } catch {}
+}
+addEventListener('resize', draw);
+tick(); setInterval(tick, 1000);
+setInterval(checkInvariants, 3000); setTimeout(checkInvariants, 1200);
+</script>
+</body>
+</html>
